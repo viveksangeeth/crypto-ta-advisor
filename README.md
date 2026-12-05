@@ -97,6 +97,31 @@ Technicals decide *where* to act; the rest decide *how confident* to be.
 hack, exploit, delisting or outage headline in the last 12 hours, a stop so wide the smallest legal size breaks the risk cap,
 liquidation that would trigger before the stop, stale data, or 3 losing ideas in a row (cool-down).
 
+## Real-time news
+
+Crypto reacts to headlines in minutes, so a news hub runs in the background as soon as the API starts.
+It polls exchanges' own announcements, the Fed and the SEC, seven established crypto newsrooms, Google News and
+Reddit, each on its own schedule. Every story is de-duplicated across outlets, tagged with its coins, category and
+impact, and classified bullish or bearish.
+
+| Tier | Trust | Sources |
+| --- | --- | --- |
+| official | 1.30 | Binance and Bybit announcements, Federal Reserve, SEC |
+| media | 0.75-1.00 | CoinDesk, The Block, Blockworks, Decrypt, Cointelegraph, CryptoSlate, Bitcoin Magazine |
+| aggregator | 0.60-0.70 | Google News, CryptoPanic (free key) |
+| social | 0.40-0.80 | Your curated Bluesky accounts (free) or X accounts (paid, optional) |
+| community | 0.30 | r/CryptoCurrency |
+
+- **Trusted and confirmed news counts more.** When several outlets report the same story it is merged and its weight rises.
+- **One rumour can't block a plan.** A hack or delisting headline from a low-trust source only vetoes once a second source confirms it.
+- **Breaking alerts** fire for high-impact stories from trusted or confirmed sources, live over Server-Sent Events.
+
+```bash
+curl -N "localhost:8000/v1/news/stream?coin=SOL&alerts_only=true"
+```
+
+Everything is free by default. Details, costs and how to add sources: [docs/news.md](docs/news.md).
+
 ## Risk first, for small accounts
 
 With a small futures account the exchange minimum often decides your risk, not your plan. The sizing module makes
@@ -160,6 +185,11 @@ docker compose up --build
 | `POST` | `/v1/fib` | Fibonacci retracements for any swing |
 | `GET` | `/v1/sentiment/{coin}` | Classified headlines, a sentiment score and shock alerts |
 | `GET` | `/v1/market/fear-greed` | Crypto Fear & Greed index |
+| `GET` | `/v1/news` | Live news, filtered by `coin`, `min_trust`, `impact`, `since_minutes` |
+| `GET` | `/v1/news/stream` | Real-time stream (Server-Sent Events) of new stories and breaking alerts |
+| `GET` | `/v1/news/alerts` | Recent breaking alerts |
+| `GET` | `/v1/news/sources` | Every source with its trust tier, cost and live health |
+| `POST` | `/v1/news/ingest` | Push your own items from a bot or alert (needs `TA_INGEST_TOKEN`) |
 | `GET` | `/v1/methods` | The chart methods the TA engine uses, with weights |
 | `GET` | `/health` | Status. Always reports `places_orders: false` |
 
@@ -186,7 +216,9 @@ per request with `?methods=sr_retest,wick_rejection`. Full guide: [docs/adding-a
 | --- | --- |
 | Binance USD(S)-M Futures public API | Candles, funding, open interest, long/short ratio, exchange minimums |
 | Bybit V5 public API | Backup feed for all of the above |
-| RSS: CoinDesk, Cointelegraph, The Block, Decrypt, Bitcoin Magazine | Headlines (title and link only) |
+| Binance and Bybit announcements, Federal Reserve, SEC | Official news: listings, delistings, outages, policy |
+| RSS: CoinDesk, The Block, Blockworks, Decrypt, Cointelegraph, CryptoSlate, Bitcoin Magazine | Headlines (title and link only) |
+| Google News, r/CryptoCurrency, Bluesky (curated) | Early signals, weighted low |
 | CryptoPanic (optional free key) | Per-coin news aggregation |
 | alternative.me | Fear & Greed index |
 | Your `calendar.json` | CPI, FOMC and other high-impact events |
@@ -198,6 +230,7 @@ TradingView has no official data API, so this project never scrapes it. Use Trad
 ```
 ta_advisor/
   data/       binance.py, bybit.py, sentiment_feeds.py, demo.py   (swap sources freely)
+  news/       sources.py, parsers.py, tagging.py, store.py, hub.py (real-time news)
   engines/    levels.py, fib.py, ta.py, derivatives.py, sentiment.py, regime.py
   methods/    registry.py, builtin.py                             (chart methods live here)
   scoring/    scorer.py, vetoes.py
@@ -205,7 +238,7 @@ ta_advisor/
   api/        app.py, schemas.py
   planner.py  the pipeline: analyze -> score -> size -> card
 docs/         concept.pdf, method-rules.md, adding-a-method.md
-tests/        43 tests, including the worked SOL plan from the concept
+tests/        59 tests, including the worked SOL plan from the concept
 ```
 
 ## Tested against a real plan
@@ -223,6 +256,7 @@ pytest -q
 - [x] Data core: Binance/Bybit market data, exchange filters, RSS, Fear & Greed
 - [x] TA engine with pluggable chart methods, sizing with minimum and liquidation checks
 - [x] Scoring, vetoes and plain-English reasons
+- [x] Real-time news hub: trusted sources, dedupe, corroboration, breaking alerts, live stream
 - [ ] Liquidation WebSocket collector and local time-series store
 - [ ] FinBERT / CryptoBERT sentiment adapter and optional LLM summaries
 - [ ] Back-test lab on 2-3 years of candles and funding

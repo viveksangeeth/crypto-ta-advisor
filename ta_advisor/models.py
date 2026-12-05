@@ -114,6 +114,8 @@ class Headline:
     published_at: datetime
     coins: tuple[str, ...] = ()
     url: str | None = None
+    trust: float | None = None      # source reliability weight (see ta_advisor/news/sources.py)
+    sources: tuple[str, ...] = ()   # every outlet that reported the same story
 
 
 @dataclass(frozen=True)

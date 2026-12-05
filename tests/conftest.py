@@ -1,6 +1,9 @@
+import os
 from datetime import timedelta
 
 import pytest
+
+os.environ.setdefault("TA_NEWS_LIVE", "0")  # never poll real sites in tests
 
 from ta_advisor.data import demo
 

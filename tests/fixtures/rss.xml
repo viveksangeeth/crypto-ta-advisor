@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Test</title>
+<item><title><![CDATA[Solana DEX exploited for $30M as attacker drains pools]]></title><link>https://example.com/a</link><pubDate>{NOW}</pubDate></item>
+<item><title>Bitcoin ETF inflows hit record as BTC rebounds</title><link>https://example.com/b</link><pubDate>{NOW}</pubDate></item>
+</channel></rss>

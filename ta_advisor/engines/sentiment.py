@@ -19,12 +19,14 @@ BULLISH = {
     "approve", "approves", "approved", "approval", "etf inflow", "inflows", "partnership", "listing", "lists",
     "upgrade", "launch", "launches", "surge", "surges", "rally", "rallies", "record high", "adoption",
     "accumulate", "accumulating", "buyback", "bullish", "integrates", "breakout", "rebound", "rebounds",
+    "rate cut", "cuts rates", "dovish", "greenlights", "wins",
 }
 BEARISH = {
     "hack", "hacked", "exploit", "exploited", "drain", "drained", "delist", "delisting", "lawsuit",
     "sues", "sued", "ban", "bans", "outage", "halt", "halted", "crash", "crashes", "plunge", "plunges",
     "liquidation", "outflow", "outflows", "bearish", "selloff", "sell-off", "dump", "investigation",
     "charged", "insolvent", "bankrupt", "fraud", "rug",
+    "rate hike", "raises rates", "hawkish", "tariff", "tariffs", "sanctions", "enforcement",
 }
 # Coin-specific shocks that veto new entries (spec 4.3).
 SHOCKS = {
@@ -62,7 +64,13 @@ def is_shock(text: str) -> bool:
     return bool(words & SHOCKS)
 
 
-def _mentions(h: Headline, coin: str, aliases: Sequence[str]) -> bool:
+MARKET = "MARKET"  # tag for market-wide news (Fed, SEC, macro) that moves every coin
+MARKET_WEIGHT = 0.5
+
+
+def _mentions(h: Headline, coin: str, aliases: Sequence[str], include_market: bool = True) -> bool:
+    if include_market and MARKET in h.coins:
+        return True
     if coin.upper() in (c.upper() for c in h.coins):
         return True
     t = f" {h.title.lower()} "
@@ -101,7 +109,10 @@ def score(
         label, conf = clf.classify(h.title)
         polarity = {"bullish": 1, "bearish": -1}.get(label, 0) * conf
         decay = math.pow(0.5, age_h / half_life_hours)
-        w = weights.get(h.source.lower(), 0.7) * decay
+        trust = h.trust if h.trust is not None else weights.get(h.source.lower(), 0.7)
+        corroboration = min(1.5, 1 + 0.25 * max(0, len(h.sources) - 1))
+        scope = MARKET_WEIGHT if MARKET in h.coins and coin.upper() not in h.coins else 1.0
+        w = trust * corroboration * scope * decay
         total += polarity * w
         weight_sum += w
         if label != "neutral" and len(ev) < 5:
@@ -115,12 +126,27 @@ def score(
     return max(0.0, min(100.0, s)), ev
 
 
-def shocks(headlines: Sequence[Headline], coin: str, now: datetime | None = None, window_hours: float = 12.0) -> list[Headline]:
+def shocks(
+    headlines: Sequence[Headline],
+    coin: str,
+    now: datetime | None = None,
+    window_hours: float = 12.0,
+    min_trust: float = 0.5,
+) -> list[Headline]:
+    """Coin-specific shock headlines that should veto new entries.
+
+    Low-trust items (e.g. a single Reddit post) only count once a second
+    source reports the same story, so one rumour can't block a plan.
+    """
     now = now or utcnow()
     aliases = COIN_ALIASES.get(coin.upper(), ())
-    return [
-        h for h in headlines
-        if 0 <= (now - h.published_at).total_seconds() / 3600 <= window_hours
-        and _mentions(h, coin, aliases)
-        and is_shock(h.title)
-    ]
+    out = []
+    for h in headlines:
+        if not 0 <= (now - h.published_at).total_seconds() / 3600 <= window_hours:
+            continue
+        if not _mentions(h, coin, aliases, include_market=False) or not is_shock(h.title):
+            continue
+        trust = h.trust if h.trust is not None else DEFAULT_SOURCE_WEIGHTS.get(h.source.lower(), 0.7)
+        if trust >= min_trust or len(h.sources) >= 2:
+            out.append(h)
+    return out

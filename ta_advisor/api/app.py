@@ -6,9 +6,11 @@ places orders.
 
 from __future__ import annotations
 
+import os
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 
 from .. import __version__
@@ -34,11 +36,24 @@ from ..models import (
     RegimeInputs,
     SymbolFilters,
 )
+from ..news import NewsHub
 from ..planner import AccountInputs, MarketContext, base_coin, build_card, gather_market
 from ..risk.sizing import size_position
+from .news import router as news_router
 from .schemas import FibRequest, PlanRequest, SizeRequest
 
 settings = Settings.from_env()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.news = NewsHub()
+    if os.getenv("TA_NEWS_LIVE", "1") != "0":
+        await app.state.news.start()
+    try:
+        yield
+    finally:
+        await app.state.news.stop()
 
 app = FastAPI(
     title="Crypto TA Advisor API",
@@ -50,7 +65,17 @@ app = FastAPI(
     ),
     contact={"name": "vivek", "url": "https://github.com/viveksangeeth/crypto-ta-advisor"},
     license_info={"name": "MIT"},
+    lifespan=lifespan,
 )
+app.include_router(news_router)
+
+
+def _live_headlines(request: Request) -> list[Headline] | None:
+    """Headlines from the live news hub, if it is running and has data."""
+    hub: NewsHub | None = getattr(request.app.state, "news", None)
+    if hub and hub.store.items:
+        return hub.store.headlines(hours=24)
+    return None
 
 
 def _source(name: str) -> MarketData:
@@ -104,6 +129,7 @@ async def list_methods():
 
 @app.get("/v1/plan/{symbol}", tags=["signals"], summary="Signal card for a symbol, from live free data")
 async def plan_symbol(
+    request: Request,
     symbol: str,
     interval: str = "4h",
     htf: str | None = Query("1d", description="Higher timeframe for the trend check; empty to skip"),
@@ -130,7 +156,11 @@ async def plan_symbol(
         now = datetime.now(UTC)
         market = MarketContext(sol_derivatives(now), sol_headlines(now), sol_regime(), await src.filters(symbol), ["demo data: not live"])
     else:
-        market = await gather_market(Bybit() if used == "bybit" else src, symbol, settings, include_news=news)
+        live = _live_headlines(request) if news else None
+        market = await gather_market(Bybit() if used == "bybit" else src, symbol, settings, include_news=news and live is None)
+        if live is not None:
+            market.headlines = live
+            notes.append(f"news: {len(live)} live headlines from the news hub")
     market.data_notes = notes + market.data_notes
 
     try:
@@ -145,7 +175,7 @@ async def plan_symbol(
 
 
 @app.post("/v1/plan", tags=["signals"], summary="Signal card from your own data (anything left out is fetched)")
-async def plan_custom(req: PlanRequest):
+async def plan_custom(req: PlanRequest, request: Request):
     src = _source(req.source)
     notes: list[str] = []
     if req.candles:
@@ -160,7 +190,10 @@ async def plan_custom(req: PlanRequest):
             now = datetime.now(UTC)
             fetched = MarketContext(sol_derivatives(now), sol_headlines(now), sol_regime(), await src.filters(req.symbol))
         else:
-            fetched = await gather_market(src, req.symbol, settings, include_news=req.headlines is None)
+            live = _live_headlines(request) if req.headlines is None else None
+            fetched = await gather_market(src, req.symbol, settings, include_news=req.headlines is None and live is None)
+            if live is not None:
+                fetched.headlines = live
 
     deriv = fetched.derivatives
     if req.derivatives:
@@ -249,10 +282,13 @@ async def fib(req: FibRequest):
 
 
 @app.get("/v1/sentiment/{coin}", tags=["sentiment"], summary="Classified headlines and a sentiment score for one coin")
-async def sentiment(coin: str, direction: str = Query("long", pattern="^(long|short)$"), demo: bool = False):
+async def sentiment(request: Request, coin: str, direction: str = Query("long", pattern="^(long|short)$"), demo: bool = False):
     coin = base_coin(coin)
+    live = None if demo else _live_headlines(request)
     if demo:
         headlines = sol_headlines()
+    elif live is not None:
+        headlines = live
     else:
         headlines = await fetch_rss()
         if settings.cryptopanic_token:

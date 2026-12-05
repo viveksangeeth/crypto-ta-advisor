@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "crypto-ta-advisor"
-version = "0.1.0"
+version = "0.2.0"
 description = "Explainable crypto trade ideas: technical analysis, derivatives, sentiment and regime, scored 0-100 with risk-sized plans. Advice only."
 readme = "README.md"
 license = { text = "MIT" }
